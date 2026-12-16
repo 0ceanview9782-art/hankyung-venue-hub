@@ -1366,20 +1366,82 @@ html.wk-standby #fs-toggle{display:none!important}
     return out;
   }
 
+  /* RFC-4180 CSV 파서: 따옴표 안의 쉼표·줄바꿈·이중따옴표("")·CRLF/LF 처리 */
+  function parseCsv(text) {
+    text = String(text == null ? '' : text).replace(/^\uFEFF/, '');
+    var rows = [], row = [], cell = '', inQuotes = false, i = 0, ch;
+    while (i < text.length) {
+      ch = text.charAt(i);
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text.charAt(i + 1) === '"') { cell += '"'; i += 2; continue; }
+          inQuotes = false; i++; continue;
+        }
+        cell += ch; i++; continue;
+      }
+      if (ch === '"' && cell === '') { inQuotes = true; i++; continue; }
+      if (ch === ',') { row.push(cell); cell = ''; i++; continue; }
+      if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && text.charAt(i + 1) === '\n') i++;
+        row.push(cell); cell = '';
+        rows.push(row); row = [];
+        i++; continue;
+      }
+      cell += ch; i++;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  /* CSV 텍스트 → gviz JSON과 같은 { table: { cols, rows } } 모양으로 변환.
+     기존 build(j)와 readWeekendMode(j)를 그대로 쓸 수 있게 합니다. */
+  function csvToTable(text) {
+    var rows = parseCsv(text).filter(function (r) {
+      return r.some(function (v) { return String(v).trim() !== ''; });
+    });
+    if (rows.length < 2) throw new Error('CSV에 행이 없습니다');
+    var header = rows[0];
+    var width = header.length;
+    for (var r = 1; r < rows.length; r++) if (rows[r].length > width) width = rows[r].length;
+    var cols = [];
+    for (var i = 0; i < width; i++) cols.push({ label: i < header.length ? String(header[i] || '').trim() : '' });
+    var body = [];
+    for (var r2 = 1; r2 < rows.length; r2++) {
+      var cells = [];
+      for (var c = 0; c < width; c++) cells.push({ v: rows[r2][c] !== undefined ? String(rows[r2][c]) : '' });
+      body.push({ c: cells });
+    }
+    return { cols: cols, rows: body };
+  }
+
   function fetchSheet() {
-    var url = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/gviz/tq?tqx=out:json&headers=1' +
-      '&sheet=' + encodeURIComponent(SHEET_TAB) + '&t=' + Date.now();
-    return fetch(url, { cache: 'no-store' }).then(function (r) {
+    /* 1순위: 시트 CSV 내보내기(첫 번째 시트 = 대관일정).
+       gviz/tq는 A열(날짜)에 단일 날짜가 많아지면 A열을 date 타입으로 추론해
+       '2026-11-02~2027-04-28' 같은 기간 문자열을 null로 내려줍니다. */
+    var csvUrl = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/export?format=csv&t=' + Date.now();
+    return fetch(csvUrl, { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     }).then(function (t) {
-      var m = t.match(/setResponse\(([\s\S]*)\);?\s*$/);
-      if (!m) throw new Error('시트 응답 형식이 아닙니다');
-      var j = JSON.parse(m[1]);
-      if (j.status === 'error') {
-        var msg = (j.errors && j.errors[0] && (j.errors[0].detailed_message || j.errors[0].message)) || '시트 오류';
-        throw new Error(msg);
-      }
+      return { table: csvToTable(t) };
+    }).catch(function () {
+      /* CSV 요청·파싱이 실패할 때만 기존 gviz/tq JSON으로 폴백 */
+      var url = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/gviz/tq?tqx=out:json&headers=1' +
+        '&sheet=' + encodeURIComponent(SHEET_TAB) + '&t=' + Date.now();
+      return fetch(url, { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      }).then(function (t) {
+        var m = t.match(/setResponse\(([\s\S]*)\);?\s*$/);
+        if (!m) throw new Error('시트 응답 형식이 아닙니다');
+        var j = JSON.parse(m[1]);
+        if (j.status === 'error') {
+          var msg = (j.errors && j.errors[0] && (j.errors[0].detailed_message || j.errors[0].message)) || '시트 오류';
+          throw new Error(msg);
+        }
+        return j;
+      });
+    }).then(function (j) {
       var events = build(j);
       if (!events) throw new Error('표를 읽지 못했습니다');
       window.__sheetEvents = events;
@@ -2835,7 +2897,7 @@ if(isDisplay)initDisplay();else initAdmin();
    스스로 새로고침해 최신 화면으로 바뀝니다. (허브 관리 화면에서는 동작하지 않습니다)
    ▶ 앞으로 index-2.html 을 고쳐 올릴 때는 아래 BUILD 값과 version.json 의 build 를 함께 바꿔 주세요. */
 (function(){
-  var BUILD = '2026-12-06-1930';
+  var BUILD = '2026-12-16-1825';
   try {
     var qs = new URLSearchParams(location.search);
     var isDisplayPage = qs.has('display') || /(lobby|trend|global|wisdom|passion)(\/|$)/.test(location.pathname);
