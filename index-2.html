@@ -1321,16 +1321,18 @@ html.wk-standby #fs-toggle{display:none!important}
       if (show === 'n' || show === 'no' || show === 'x') return;
 
       var st = toTime(txt(c[iStart])), et = toTime(txt(c[iEnd]));
-      var allDay = !st && !et, s, e;
+      var isFullDaySpan = (st === '00:00' && (et === '23:59' || et === '24:00'));
+      var allDay = (!st && !et) || isFullDaySpan, s, e;
       if (span && span.range) {
         /* 기간 일정(예: 2026-11-22~2027-04-28): 시작일부터 종료일까지 이어지는 한 건으로 둡니다.
-           시간을 적었으면 시작일 그 시각 ~ 종료일 그 시각, 아니면 종일입니다. */
-        if (st || et) {
+           시간을 적었으면 시작일 그 시각 ~ 종료일 그 시각, 아니면 종일입니다.
+           00:00~23:59/24:00 은 시간 지정이 아니라 종일로 봅니다. */
+        if ((st || et) && !isFullDaySpan) {
           st = st || '00:00'; et = et || '23:59';
           s = date + 'T' + st; e = span.end + 'T' + et;
           if (e <= s) e = addDays(span.end) + 'T' + et;
           allDay = false;
-        } else {
+        } else if (allDay) {
           s = date + 'T00:00'; e = addDays(span.end) + 'T00:00';   /* 종료일 포함 (다음날 00:00 마감) */
           allDay = true;
         }
@@ -2897,7 +2899,7 @@ if(isDisplay)initDisplay();else initAdmin();
    스스로 새로고침해 최신 화면으로 바뀝니다. (허브 관리 화면에서는 동작하지 않습니다)
    ▶ 앞으로 index-2.html 을 고쳐 올릴 때는 아래 BUILD 값과 version.json 의 build 를 함께 바꿔 주세요. */
 (function(){
-  var BUILD = '2026-12-16-1825';
+  var BUILD = '2026-12-16-1910';
   try {
     var qs = new URLSearchParams(location.search);
     var isDisplayPage = qs.has('display') || /(lobby|trend|global|wisdom|passion)(\/|$)/.test(location.pathname);
