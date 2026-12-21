@@ -1708,6 +1708,8 @@ function ymd(date){const d=new Date(date);return `${d.getFullYear()}-${String(d.
 function dateObj(s){return new Date(s.slice(0,10)+'T12:00:00')}
 /* 안내판 '오늘'은 기기 시간대와 무관하게 한국 시간(KST) 기준으로 잡습니다. */
 function kstYmd(){const d=new Date(Date.now()+9*3600*1000);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0')}
+/* KST 현재 시각을 대관 일정 start_at/end_at과 같은 'YYYY-MM-DDTHH:MM' 형식으로 돌려줍니다. */
+function kstNowMinute(){const d=new Date(Date.now()+9*3600*1000);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0')+'T'+String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0')}
 function plusDays(s,n){let d=dateObj(s);d.setDate(d.getDate()+n);return ymd(d)}
 function weekMonday(d){const x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return ymd(x)}
 function displayDay(s){return `${Number(s.slice(5,7))}.${String(Number(s.slice(8,10))).padStart(2,'0')}`}
@@ -2625,7 +2627,101 @@ async function refreshFromSheet(force){
 window.addEventListener('venue-sheet-sync',()=>{refreshFromSheet()});
 async function loadInitial(){const c=await api('/api/config');state.rooms=c.rooms;$('top-today').textContent=fullDate(TODAY);$('event-room').innerHTML=state.rooms.map(r=>`<option value="${r.id}">${r.name} 강의실</option>`).join('');$('booking-room').innerHTML='<option value="all">전체 강의실</option>'+state.rooms.map(r=>`<option value="${r.id}">${r.name} 강의실</option>`).join('');$('sign-date').value=state.signDate;updateWeekExportLabel();renderScreenButtons();if(window.__sheetFirstLoad){try{await Promise.race([window.__sheetFirstLoad,new Promise(r=>setTimeout(r,1600))])}catch(e){}}await loadPeriod();__sheetSigApplied=window.__venueSheetSig||null;await loadBookingPeriod();await loadBranding();if(window.__week1122Update){const d=window.__week1122Update;if(d.conflicts)toast(`대관표 ${d.added}건 반영, 기존 예약과 겹친 ${d.conflicts}건은 건너뛰었습니다.`,true);else if(d.added)toast(`11/22~11/28 대관표 ${d.added}건 반영 완료`);delete window.__week1122Update}if(window.__week1129Update){const d=window.__week1129Update;if(d.conflicts)toast(`11/29~12/05 대관표 ${d.added}건 반영, 기존 예약과 겹친 ${d.conflicts}건은 건너뛰었습니다.`,true);else if(d.added)toast(`11/29~12/05 대관표 ${d.added}건 반영 완료`);delete window.__week1129Update}}
 async function initAdmin(){initAdminListeners();$('login-form').addEventListener('submit',async e=>{e.preventDefault();$('login-error').textContent='';try{await send('/api/login','POST',{password:$('login-password').value});$('login-password').value='';state.authenticated=true;hideLogin();await loadInitial()}catch(err){$('login-error').textContent=err.message}});try{const s=await api('/api/session');if(s.authenticated){state.authenticated=true;hideLogin();await loadInitial()}else showLogin()}catch(e){showLogin();toast(e.message,true)}setInterval(()=>{if(state.authenticated && $('login-cover').classList.contains('hidden') && $('event-modal').classList.contains('hidden'))loadPeriod().catch(()=>{})},20000)}
-async function initDisplay(){const display=$('display-root');$('app').classList.add('hidden');$('login-cover').classList.add('hidden');display.classList.remove('hidden');const parts=path.split('/');const screen=displayQuery||(parts[2]==='lobby'?'lobby':parts[3]||'lobby');const qs=new URLSearchParams(location.search);let viewDate=qs.get('date')||'';const update=async()=>{await loadBranding();const day=viewDate||kstYmd();let data;try{data=await api(`/api/public/events?from=${day}&to=${plusDays(day,1)}`)}catch(e){return}if(!state.rooms.length){try{state.rooms=(await api('/api/config')).rooms}catch{}}if(day!==(viewDate||kstYmd()))return;state.publicEvents=data.events;state.signDate=day;state.screen=screen;renderDisplay()};function renderDisplay(){const items=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).sort((a,b)=>a.start_at.localeCompare(b.start_at));display.classList.toggle('lobby-screen',screen==='lobby');if(screen==='lobby'){display.innerHTML=lobbySigHTML(items,state.signDate);fitLobbyNames(display);observeLobby(display);}else display.innerHTML=roomSigHTML(room(screen),items[state.previewIndex%Math.max(items.length,1)],state.signDate)}if(window.__sheetFirstLoad){try{await Promise.race([window.__sheetFirstLoad,new Promise(r=>setTimeout(r,1600))])}catch(e){}}await update();setInterval(update,10000);setInterval(()=>{const n=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).length;if(n>1){state.previewIndex=screen==='lobby'?((Math.floor(state.previewIndex/4)+1)%Math.ceil(n/4))*4:(state.previewIndex+1)%n;renderDisplay()}},13000)
+/* 실시간 강의실 화면에서 지금 보여 줄 일정 한 건을 고릅니다. (2026-12-21 추가)
+   · 진행 중(종일 포함, 시작 시각 <= 지금 < 종료 시각)인 일정이 있으면 그 일정 1개만
+   · 진행 중인 일정은 없고 아직 시작 전인 일정이 있으면 가장 이른 다음 일정
+   · 오늘 일정이 모두 끝났으면 null (외부인 출입금지 화면)
+   items 는 start_at 오름차순으로 정렬된 해당 강의실 일정입니다. */
+function roomLiveEntry(items,day,now){
+  const nowStr=now||kstNowMinute();
+  const dayStart=day+'T00:00',dayEnd=plusDays(day,1)+'T00:00';
+  function span(e){
+    if(e.all_day)return [dayStart,dayEnd];
+    const rawS=String(e.start_at||''),rawE=String(e.end_at||'');
+    if(!rawS||!rawE)return [dayStart,dayEnd];
+    const st=rawS.slice(0,10)===day?rawS.slice(11,16):'00:00';
+    const et=rawE.slice(0,10)===day?rawE.slice(11,16):'24:00';
+    /* 00:00~23:59(24:00) 종일 표기는 시간 지정이 아니라 하루 종일로 봅니다. */
+    if(st==='00:00'&&(et==='23:59'||et==='24:00'))return [dayStart,dayEnd];
+    const s=rawS<dayStart?dayStart:rawS,en=rawE>dayEnd?dayEnd:rawE;
+    return [s,en];
+  }
+  let next=null;
+  for(const e of (items||[])){
+    const sp=span(e),s=sp[0],en=sp[1];
+    if(s<=nowStr&&nowStr<en)return e;   /* 진행 중인 일정 */
+    if(!next&&s>nowStr)next=e;          /* 시작 전: start_at 오름차순이므로 첫 번째가 가장 이른 다음 일정 */
+  }
+  return next;
+}
+
+async function initDisplay(){
+  const display=$('display-root');
+  $('app').classList.add('hidden');
+  $('login-cover').classList.add('hidden');
+  display.classList.remove('hidden');
+  const parts=path.split('/');
+  const screen=displayQuery||(parts[2]==='lobby'?'lobby':parts[3]||'lobby');
+  const qs=new URLSearchParams(location.search);
+  let viewDate=qs.get('date')||'';
+  let liveEntryKey=null;   /* 직전에 그린 실시간 강의실 화면의 일정 키(같은 화면이면 다시 그리지 않음) */
+  const update=async()=>{
+    await loadBranding();
+    const day=viewDate||kstYmd();
+    let data;
+    try{data=await api(`/api/public/events?from=${day}&to=${plusDays(day,1)}`)}catch(e){return}
+    if(!state.rooms.length){try{state.rooms=(await api('/api/config')).rooms}catch{}}
+    if(day!==(viewDate||kstYmd()))return;
+    state.publicEvents=data.events;
+    state.signDate=day;
+    state.screen=screen;
+    renderDisplay(true);
+  };
+  function renderDisplay(force){
+    const items=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).sort((a,b)=>a.start_at.localeCompare(b.start_at));
+    display.classList.toggle('lobby-screen',screen==='lobby');
+    if(screen==='lobby'){
+      /* 로비는 기존처럼 5개 이상일 때 13초마다 4개씩 페이지를 넘깁니다. */
+      display.innerHTML=lobbySigHTML(items,state.signDate);
+      fitLobbyNames(display);
+      observeLobby(display);
+      return;
+    }
+    if(viewDate){
+      /* 날짜 미리보기(&date=...)는 기존처럼 2개 이상일 때 13초마다 순환합니다. */
+      display.innerHTML=roomSigHTML(room(screen),items[state.previewIndex%Math.max(items.length,1)],state.signDate);
+      return;
+    }
+    /* 실시간 강의실 화면(2026-12-21): 13초 자동 순환 없이
+       지금 진행 중인 일정만(없으면 가장 이른 다음 예정, 오늘 일정이 다 끝났으면 출입금지) 고정 표시합니다. */
+    const entry=roomLiveEntry(items,state.signDate,kstNowMinute());
+    const key=entry?[entry.id??'',entry.start_at,entry.end_at,entry.title,(entry.image_data||'').length].join('|'):'';
+    if(!force&&key===liveEntryKey)return;
+    liveEntryKey=key;
+    display.innerHTML=roomSigHTML(room(screen),entry,state.signDate);
+  }
+  if(window.__sheetFirstLoad){try{await Promise.race([window.__sheetFirstLoad,new Promise(r=>setTimeout(r,1600))])}catch(e){}}
+  await update();
+  setInterval(update,10000);
+  /* 강의 시작·종료 시각 경계에서도 몇 초 안에 화면이 바뀌도록 5초마다 표시할 일정만 다시 확인합니다.
+     데이터를 다시 받지는 않고, 표시할 일정이 바뀐 경우에만 다시 그립니다. */
+  setInterval(()=>{
+    if(screen==='lobby'||viewDate)return;
+    if((viewDate||kstYmd())!==state.signDate)return;   /* 자정 직후에는 곧 이어지는 update()가 새 날짜로 다시 그립니다. */
+    renderDisplay(false);
+  },5000);
+  /* 자동 순환은 로비와 날짜 미리보기에서만 유지합니다. 실시간 강의실 화면은 순환하지 않습니다. */
+  setInterval(()=>{
+    if(screen!=='lobby'&&!viewDate)return;
+    const n=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).length;
+    if(n>1){
+      state.previewIndex=screen==='lobby'?((Math.floor(state.previewIndex/4)+1)%Math.ceil(n/4))*4:(state.previewIndex+1)%n;
+      renderDisplay(true);
+    }
+  },13000);
+  /* 검증용 훅(화면 표시에는 영향 없음) */
+  window.__venueDisplay={liveEntry:function(items,day,now){return roomLiveEntry(items,day,now)},now:kstNowMinute,current:function(){const items=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).sort((a,b)=>a.start_at.localeCompare(b.start_at));return {screen:screen,viewDate:viewDate,day:state.signDate,entry:(screen==='lobby'||viewDate)?null:roomLiveEntry(items,state.signDate,kstNowMinute())}}};
+
 
   /* ── 날짜 넘기기 (2026-11-27 추가) ────────────────────────────────────
      안내판에서 왼쪽으로 쓸어넘기면(손가락을 왼쪽으로 밀면) 다음 날, 오른쪽으로 쓸어넘기면 이전 날을 미리 봅니다.
@@ -2899,7 +2995,7 @@ if(isDisplay)initDisplay();else initAdmin();
    스스로 새로고침해 최신 화면으로 바뀝니다. (허브 관리 화면에서는 동작하지 않습니다)
    ▶ 앞으로 index-2.html 을 고쳐 올릴 때는 아래 BUILD 값과 version.json 의 build 를 함께 바꿔 주세요. */
 (function(){
-  var BUILD = '2026-12-16-1910';
+  var BUILD = '2026-12-21-1545';
   try {
     var qs = new URLSearchParams(location.search);
     var isDisplayPage = qs.has('display') || /(lobby|trend|global|wisdom|passion)(\/|$)/.test(location.pathname);
