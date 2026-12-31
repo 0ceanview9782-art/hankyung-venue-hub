@@ -1079,6 +1079,20 @@ html.wk-standby #fs-toggle{display:none!important}
 .signage-lobby .kl-event .kl-room{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .signage-lobby .kl-event .kl-time{flex-wrap:wrap}
 .signage-lobby.kakao-lobby.four .kl-event-name{--kl-name-size:4.7cqw;--kl-name-block:11.3cqw}
+/* 로비 안내판 5장 동시 표시 (2026-12-31 요청) */
+.signage-lobby.kakao-lobby.five .kl-header{padding-top:3.8cqw}
+.signage-lobby.kakao-lobby.five .kl-date{margin-top:0}
+.signage-lobby.kakao-lobby.five .kl-title-line{margin-top:1.9cqw}
+.signage-lobby.kakao-lobby.five .kl-title{font-size:8.7cqw}
+.signage-lobby.kakao-lobby.five .kl-title.kl-title-date{font-size:5.35cqw}
+.signage-lobby.kakao-lobby.five .kl-total{width:10.6cqw;height:10.6cqw;transform:rotate(0deg)!important;margin:0 0 0 auto!important}
+.signage-lobby.kakao-lobby.five .kl-subrow{margin-top:2.1cqw}
+.signage-lobby.kakao-lobby.five .kl-list{padding-top:1.9cqw;padding-bottom:1.0cqw;gap:1.35cqw}
+.signage-lobby.kakao-lobby.five .kl-event{padding:1.85cqw 2.6cqw}
+.signage-lobby.kakao-lobby.five .kl-room{font-size:2.45cqw}
+.signage-lobby.kakao-lobby.five .kl-event-name{--kl-name-size:4.15cqw;--kl-name-block:9.9cqw;margin-top:1.15cqw!important;line-height:1.12!important}
+.signage-lobby.kakao-lobby.five .kl-time{font-size:2.15cqw;margin-top:1.15cqw}
+.signage-lobby.kakao-lobby.five .kl-footer{padding-top:1.4cqw;padding-bottom:2.4cqw}
 </style>
 </head>
 <body>
@@ -1980,9 +1994,9 @@ function roomSigHTML(r,entry,date){
 }
 
 function lobbySigHTML(items,date,pageOverride=null){
-  const page=pageOverride===null?Math.floor(state.previewIndex/4):pageOverride;
-  const pageItems=items.slice(page*4,page*4+4);
-  const density=pageItems.length===4?'four':pageItems.length>=3?'three':'few';
+  const page=pageOverride===null?Math.floor(state.previewIndex/5):pageOverride;
+  const pageItems=items.slice(page*5,page*5+5);
+  const density=pageItems.length>=5?'five':pageItems.length===4?'four':pageItems.length>=3?'three':'few';
   const total=items.length;
   return `<section class="signage-lobby kakao-lobby ${density}">
     <header class="kl-header">
@@ -1996,7 +2010,7 @@ function lobbySigHTML(items,date,pageOverride=null){
 }
 
 function renderPreview(){const items=filteredPublic(),el=$('preview-frame');if(!el)return;const lobby=state.screen==='lobby';el.classList.toggle('vertical',lobby);const current=lobby?null:items[state.previewIndex%Math.max(items.length,1)];el.innerHTML=lobby?lobbySigHTML(items,state.signDate):roomSigHTML(room(state.screen),current,state.signDate);if(lobby){fitLobbyNames(el);observeLobby(el)}$('preview-label').textContent=lobby?'로비 · 전체 행사':'강의실 · '+room(state.screen).name;$('preview-count').textContent=`${items.length}개 행사${items.length>1?' · ◀ ▶으로 이동':''}`;$('preview-stage').style.minHeight=lobby?'620px':'450px'}
-function changePreview(delta){const n=filteredPublic().length;if(n<=1)return;if(state.screen==='lobby'){const pages=Math.ceil(n/4);state.previewIndex=((Math.floor(state.previewIndex/4)+delta+pages)%pages)*4}else state.previewIndex=(state.previewIndex+delta+n)%n;renderPreview()}
+function changePreview(delta){const n=filteredPublic().length;if(n<=1)return;if(state.screen==='lobby'){const pages=Math.ceil(n/5);state.previewIndex=((Math.floor(state.previewIndex/5)+delta+pages)%pages)*5}else state.previewIndex=(state.previewIndex+delta+n)%n;renderPreview()}
 /* 안내 화면 주소는 언제나 지금 열고 있는 이 파일 기준으로 만든다.
    GitHub Pages 하위 경로(/hankyung-venue-hub/index-2.html)에서도 404 없이 열리도록
    /display/... 대신 같은 파일의 ?display=... 쿼리 경로를 쓴다. */
@@ -2132,7 +2146,7 @@ async function runBulkDownload(mode){
     const roomBookings=Object.fromEntries(state.rooms.map(r=>[r.id,days.map(date=>rows.filter(e=>e.room===r.id&&eventOverlapsDay(e,date)))]));
     for(let d=0;d<count;d++){
       const date=plusDays(start,d),visible=rows.filter(e=>eventOverlapsDay(e,date));
-      const pages=Math.max(1,Math.ceil(visible.length/4));
+      const pages=Math.max(1,Math.ceil(visible.length/5));
       for(let page=0;page<pages;page++){
         const blob=await makeJPG('lobby',date,null,visible,page);
         files.push({name:`로비/${date}_로비${pages>1?'_'+String(page+1).padStart(2,'0'):''}.jpg`,bytes:new Uint8Array(await blob.arrayBuffer())});
@@ -2238,8 +2252,8 @@ function drawLobby(ctx,items,date,page=0,logoImg=null){
   ctx.fillStyle='#FFFFFF';ctx.font='700 30px Arial,sans-serif';ctx.fillText(String(items.length).padStart(2,'0'),497,104);ctx.font='800 10px Arial,sans-serif';ctx.fillText('EVENTS',493,135);
   ctx.fillStyle='#707070';ctx.font='600 17px "Malgun Gothic",sans-serif';ctx.fillText(fullDate(date),42,199);
   ctx.fillStyle='#E5E5E5';ctx.fillRect(260,210,306,2);
-  const chunk=items.slice(page*4,page*4+4),dense=chunk.length>=4,compact=chunk.length>=3;if(!chunk.length){ctx.fillStyle='#8E96A3';ctx.font='400 29px "Malgun Gothic",sans-serif';ctx.fillText('오늘 예정된 행사가 없습니다.',42,290);ctx.fillStyle='#A1A7B2';ctx.font='700 16px Arial,sans-serif';ctx.fillText('Hankyung academy',42,1032);ctx.fillText('LOBY',518,1032);return;}
-  const startY=242,slot=dense?200:compact?223:chunk.length===2?265:320;
+  const chunk=items.slice(page*5,page*5+5),five=chunk.length>=5,dense=chunk.length>=4,compact=chunk.length>=3;if(!chunk.length){ctx.fillStyle='#8E96A3';ctx.font='400 29px "Malgun Gothic",sans-serif';ctx.fillText('오늘 예정된 행사가 없습니다.',42,290);ctx.fillStyle='#A1A7B2';ctx.font='700 16px Arial,sans-serif';ctx.fillText('Hankyung academy',42,1032);ctx.fillText('LOBY',518,1032);return;}
+  const startY=242,slot=five?156:dense?200:compact?223:chunk.length===2?265:320;
   chunk.forEach((e,i)=>{
     const y=startY+i*slot,r=room(e.room);
     if(i>0){ctx.fillStyle='#EEF1F6';ctx.fillRect(42,y,524,1)}
@@ -2681,7 +2695,7 @@ async function initDisplay(){
     const items=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).sort((a,b)=>a.start_at.localeCompare(b.start_at));
     display.classList.toggle('lobby-screen',screen==='lobby');
     if(screen==='lobby'){
-      /* 로비는 기존처럼 5개 이상일 때 13초마다 4개씩 페이지를 넘깁니다. */
+      /* 로비는 6개 이상일 때 13초마다 5개씩 페이지를 넘깁니다. */
       display.innerHTML=lobbySigHTML(items,state.signDate);
       fitLobbyNames(display);
       observeLobby(display);
@@ -2714,8 +2728,13 @@ async function initDisplay(){
   setInterval(()=>{
     if(screen!=='lobby'&&!viewDate)return;
     const n=state.publicEvents.filter(e=>screen==='lobby'||e.room===screen).length;
-    if(n>1){
-      state.previewIndex=screen==='lobby'?((Math.floor(state.previewIndex/4)+1)%Math.ceil(n/4))*4:(state.previewIndex+1)%n;
+    if(screen==='lobby'){
+      if(n>5){
+        state.previewIndex=((Math.floor(state.previewIndex/5)+1)%Math.ceil(n/5))*5;
+        renderDisplay(true);
+      }
+    }else if(n>1){
+      state.previewIndex=(state.previewIndex+1)%n;
       renderDisplay(true);
     }
   },13000);
@@ -2995,7 +3014,7 @@ if(isDisplay)initDisplay();else initAdmin();
    스스로 새로고침해 최신 화면으로 바뀝니다. (허브 관리 화면에서는 동작하지 않습니다)
    ▶ 앞으로 index-2.html 을 고쳐 올릴 때는 아래 BUILD 값과 version.json 의 build 를 함께 바꿔 주세요. */
 (function(){
-  var BUILD = '2026-12-21-1545';
+  var BUILD = '2026-12-31-1605';
   try {
     var qs = new URLSearchParams(location.search);
     var isDisplayPage = qs.has('display') || /(lobby|trend|global|wisdom|passion)(\/|$)/.test(location.pathname);
